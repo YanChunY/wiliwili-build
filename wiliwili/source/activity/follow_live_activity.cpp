@@ -240,7 +240,7 @@ FollowLiveActivity::FollowLiveActivity() : alive(std::make_shared<std::atomic<bo
 
 FollowLiveActivity::~FollowLiveActivity() { alive->store(false); }
 
-std::string FollowLiveActivity::getListPath() { return LocalVideoActivity::getVideoDir() + "/关注列表.txt"; }
+std::string FollowLiveActivity::getListPath() { return LocalVideoActivity::getVideoDir() + "/GZ.txt"; }
 
 void FollowLiveActivity::onContentAvailable() {
     this->registerAction("hints/cancel"_i18n, brls::BUTTON_B, [](...) {
