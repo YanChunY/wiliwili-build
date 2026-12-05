@@ -68,6 +68,7 @@ static void playLiveUrl(const std::string& url, const std::string& name) {
     video->setHeightPercentage(100);
     video->setTitle(name);
     video->setQuality("LIVE");
+    video->setLiveMode();
     container->addView(video);
 
     auto* activity = new brls::Activity(container);
@@ -159,7 +160,7 @@ static std::string resolveDouyin(const std::string& rawUrl, std::string& error) 
         }
         const auto& stream = room["stream_url"];
         if (stream.contains("flv_pull_url") && stream["flv_pull_url"].is_object()) {
-            for (const char* key : {"FULL_HD1", "HD1", "SD1", "SD2"}) {
+            for (const char* key : {"SD1", "SD2", "HD1", "FULL_HD1"}) {
                 if (stream["flv_pull_url"].contains(key) && stream["flv_pull_url"][key].is_string()) {
                     return stream["flv_pull_url"][key].get<std::string>();
                 }
