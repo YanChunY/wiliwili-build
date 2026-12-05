@@ -253,7 +253,10 @@
     "resolving": "Analisi live...",
     "failed": "Analisi live non riuscita: {}",
     "refresh": "Aggiorna elenco",
-    "count": "{} live"
+    "count": "{} live",
+    "checking": "Verifica...",
+    "live_on": "In diretta",
+    "live_off": "Non in diretta"
   },
   "dynamic": {
     "detail": "Dettaglio attività",

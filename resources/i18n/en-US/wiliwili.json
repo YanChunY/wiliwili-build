@@ -253,7 +253,10 @@
     "resolving": "Resolving live room...",
     "failed": "Failed to resolve live room: {}",
     "refresh": "Refresh list",
-    "count": "{} live rooms"
+    "count": "{} live rooms",
+    "checking": "Checking...",
+    "live_on": "Live",
+    "live_off": "Offline"
   },
   "dynamic": {
     "detail": "Activity detail",

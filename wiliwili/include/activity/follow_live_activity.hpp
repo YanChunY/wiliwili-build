@@ -5,6 +5,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -38,6 +39,7 @@ private:
     BRLS_BIND(brls::Label, pathLabel, "follow/live/path");
 
     std::shared_ptr<std::atomic<bool>> alive;
+    uint64_t generation = 0;
 
     void reload();
 };

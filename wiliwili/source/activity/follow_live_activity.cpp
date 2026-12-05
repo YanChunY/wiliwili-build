@@ -7,9 +7,10 @@
 #include <cctype>
 #include <fstream>
 #include <regex>
-#include <thread>
+#include <utility>
 #include <vector>
 
+#include <cpr/async.h>
 #include <cpr/cpr.h>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -198,40 +199,78 @@ static std::string resolveHuya(const std::string& url, std::string& error) {
     return base + "/" + name + "." + suffix + "?" + anti;
 }
 
-static void openRoom(const Room& room, const std::shared_ptr<std::atomic<bool>>& alive) {
-    if (room.url.find("bilibili.com") != std::string::npos) {
-        std::regex roomRe(R"(live\.bilibili\.com/(?:h5/)?(\d+))");
-        std::smatch match;
-        if (std::regex_search(room.url, match, roomRe)) {
-            Intent::openLive(std::stoi(match[1]), room.name);
-            return;
-        }
+static bool checkBilibiliLive(const std::string& url, std::string& error) {
+    std::regex roomRe(R"(live\.bilibili\.com/(?:h5/)?(\d+))");
+    std::smatch match;
+    if (!std::regex_search(url, match, roomRe)) {
+        error = "无法识别 B 站直播间号";
+        return false;
     }
 
+    cpr::Response response = get("https://api.live.bilibili.com/room/v1/Room/get_info?room_id=" + match[1].str());
+    if (response.status_code != 200) {
+        error = "B 站直播状态请求失败";
+        return false;
+    }
+
+    try {
+        nlohmann::json json = nlohmann::json::parse(response.text);
+        if (json.contains("data") && json["data"].contains("live_status") &&
+            json["data"]["live_status"].get<int>() == 1) {
+            return true;
+        }
+        error = "主播未开播";
+    } catch (const std::exception& e) {
+        error = fmt::format("B 站状态解析失败: {}", e.what());
+    }
+    return false;
+}
+
+static bool resolveRoom(const Room& room, std::string& stream, std::string& error) {
+    if (room.url.find("bilibili.com") != std::string::npos) return checkBilibiliLive(room.url, error);
+
+    if (room.url.find("douyin") != std::string::npos) {
+        stream = resolveDouyin(room.url, error);
+    } else if (room.url.find("huya") != std::string::npos) {
+        stream = resolveHuya(room.url, error);
+    } else if (room.url.find(".flv") != std::string::npos || room.url.find(".m3u8") != std::string::npos) {
+        stream = room.url;
+    } else {
+        error = "暂不支持该直播平台";
+    }
+    return !stream.empty();
+}
+
+static void openRoom(const Room& room, const std::shared_ptr<std::atomic<bool>>& alive) {
     brls::Application::notify("wiliwili/follow_live/resolving"_i18n);
-    std::thread([room, alive]() {
+    cpr::async([room, alive]() {
         std::string error;
         std::string stream;
-        if (room.url.find("douyin") != std::string::npos) {
-            stream = resolveDouyin(room.url, error);
-        } else if (room.url.find("huya") != std::string::npos) {
-            stream = resolveHuya(room.url, error);
-        } else if (room.url.find(".flv") != std::string::npos || room.url.find(".m3u8") != std::string::npos) {
-            stream = room.url;
-        } else {
-            error = "暂不支持该直播平台";
+        bool live = false;
+        try {
+            live = resolveRoom(room, stream, error);
+        } catch (const std::exception& e) {
+            error = e.what();
         }
 
         if (!alive->load()) return;
-        brls::sync([room, stream, error, alive]() {
+        brls::sync([room, stream, error, live, alive]() {
             if (!alive->load()) return;
-            if (stream.empty()) {
-                brls::Application::notify(fmt::format("{}: {}", "wiliwili/follow_live/failed"_i18n, error));
-            } else {
-                playLiveUrl(stream, room.name);
+            if (!live) {
+                brls::Application::notify(fmt::format("wiliwili/follow_live/live_off"_i18n));
+                return;
             }
+            if (room.url.find("bilibili.com") != std::string::npos) {
+                std::regex roomRe(R"(live\.bilibili\.com/(?:h5/)?(\d+))");
+                std::smatch match;
+                if (std::regex_search(room.url, match, roomRe)) {
+                    Intent::openLive(std::stoi(match[1].str()), room.name);
+                    return;
+                }
+            }
+            playLiveUrl(stream, room.name);
         });
-    }).detach();
+    });
 }
 
 }  // namespace
@@ -262,6 +301,9 @@ void FollowLiveActivity::onContentAvailable() {
 }
 
 void FollowLiveActivity::reload() {
+    ++generation;
+    uint64_t currentGeneration = generation;
+
     while (!list->getChildren().empty()) {
         list->removeView(list->getChildren().back());
     }
@@ -315,15 +357,41 @@ void FollowLiveActivity::reload() {
         return;
     }
 
+    std::vector<std::pair<Room, brls::DetailCell*>> pending;
     for (const Room& room : rooms) {
         auto* cell = new brls::DetailCell();
         cell->setText(room.name);
-        cell->setDetailText(room.platform);
+        cell->setDetailText(room.platform + " · " + "wiliwili/follow_live/checking"_i18n);
+
         auto aliveCopy = this->alive;
         cell->registerClickAction([room, aliveCopy](...) {
             openRoom(room, aliveCopy);
             return true;
         });
         list->addView(cell);
+        pending.emplace_back(room, cell);
     }
+
+    auto aliveCopy = this->alive;
+    cpr::async([this, pending = std::move(pending), currentGeneration, aliveCopy]() {
+        for (const auto& [room, cell] : pending) {
+            if (!aliveCopy->load()) return;
+
+            std::string stream;
+            std::string error;
+            bool live = false;
+            try {
+                live = resolveRoom(room, stream, error);
+            } catch (const std::exception& e) {
+                error = e.what();
+            }
+
+            brls::sync([this, cell, currentGeneration, live, aliveCopy, platform = room.platform]() {
+                if (!aliveCopy->load() || currentGeneration != this->generation) return;
+                cell->setDetailText(
+                    platform + " · " +
+                    (live ? "wiliwili/follow_live/live_on"_i18n : "wiliwili/follow_live/live_off"_i18n));
+            });
+        }
+    });
 }

@@ -253,7 +253,10 @@
     "resolving": "라이브 분석 중...",
     "failed": "라이브 분석 실패: {}",
     "refresh": "목록 새로고침",
-    "count": "라이브 {}개"
+    "count": "라이브 {}개",
+    "checking": "확인 중...",
+    "live_on": "방송 중",
+    "live_off": "오프라인"
   },
   "dynamic": {
     "detail": "활성 세부정보",

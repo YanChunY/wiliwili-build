@@ -253,7 +253,10 @@
     "resolving": "正在解析直播間...",
     "failed": "直播間解析失敗: {}",
     "refresh": "重新整理列表",
-    "count": "{} 個直播間"
+    "count": "{} 個直播間",
+    "checking": "檢測中...",
+    "live_on": "直播中",
+    "live_off": "未開播"
   },
   "dynamic": {
     "detail": "動態詳情",

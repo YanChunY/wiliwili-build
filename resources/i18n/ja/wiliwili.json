@@ -253,7 +253,10 @@
     "resolving": "ライブを解析中...",
     "failed": "ライブの解析に失敗: {}",
     "refresh": "リストを更新",
-    "count": "{} 件のライブ"
+    "count": "{} 件のライブ",
+    "checking": "確認中...",
+    "live_on": "ライブ中",
+    "live_off": "オフライン"
   },
   "dynamic": {
     "detail": "アクティビティの詳細",
