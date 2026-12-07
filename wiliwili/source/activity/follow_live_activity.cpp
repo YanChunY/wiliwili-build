@@ -176,9 +176,10 @@ static std::string douyinTtwid() {
     session.SetTimeout(cpr::Timeout{15000});
     cpr::Response response = session.Post();
 
+    std::string cookies = cookieHeader(response);
     std::regex re(R"(ttwid=([^;]+))");
     std::smatch match;
-    if (std::regex_search(cookieHeader(response), match, re)) ttwid = match[1];
+    if (std::regex_search(cookies, match, re)) ttwid = match[1];
     return ttwid;
 }
 
