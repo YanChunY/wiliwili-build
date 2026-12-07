@@ -257,7 +257,12 @@
     "checking": "Verifica...",
     "live_on": "In diretta",
     "live_off": "Non in diretta",
-    "quality": "Seleziona qualità"
+    "quality": "Seleziona qualità",
+    "default_quality": "Qualità live predefinita",
+    "quality_original": "Originale",
+    "quality_high": "Alta",
+    "quality_standard": "Standard",
+    "quality_low": "Bassa"
   },
   "dynamic": {
     "detail": "Dettaglio attività",

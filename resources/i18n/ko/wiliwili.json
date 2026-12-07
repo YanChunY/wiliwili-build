@@ -257,7 +257,12 @@
     "checking": "확인 중...",
     "live_on": "방송 중",
     "live_off": "오프라인",
-    "quality": "화질 선택"
+    "quality": "화질 선택",
+    "default_quality": "기본 라이브 화질",
+    "quality_original": "원본",
+    "quality_high": "고화질",
+    "quality_standard": "표준",
+    "quality_low": "저화질"
   },
   "dynamic": {
     "detail": "활성 세부정보",

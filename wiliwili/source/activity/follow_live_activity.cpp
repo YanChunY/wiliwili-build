@@ -27,7 +27,7 @@
 #include "activity/local_video_activity.hpp"
 #include "utils/activity_helper.hpp"
 #include "utils/config_helper.hpp"
-#include "view/button_close.hpp"
+#include "utils/event_helper.hpp"
 #include "view/video_view.hpp"
 
 using namespace brls::literals;
@@ -62,7 +62,44 @@ static std::string jsonString(const std::string& text, const std::string& key) {
     return "";
 }
 
-static void playLiveUrl(const std::string& url, const std::string& name, const std::string& quality = "LIVE") {
+class LivePlayerActivity : public brls::Activity {
+public:
+    LivePlayerActivity(brls::Box* content, VideoView* video, QualityList qualities)
+        : brls::Activity(content), video(video), qualities(std::move(qualities)) {}
+
+    ~LivePlayerActivity() override {
+        if (eventId) APP_E->unsubscribe(eventId);
+    }
+
+    void onContentAvailable() override {
+        eventId = APP_E->subscribe([this](const std::string& event, void*) {
+            if (event == VideoView::QUALITY_CHANGE) this->showQuality();
+        });
+    }
+
+private:
+    VideoView* video;
+    QualityList qualities;
+    CustomEvent::Subscription eventId;
+
+    void showQuality() {
+        if (qualities.empty()) return;
+
+        auto* dialog = new brls::Dialog("wiliwili/follow_live/quality"_i18n);
+        for (const auto& [url, label] : qualities) {
+            dialog->addButton(label, [this, url, label]() {
+                this->video->setUrl(url);
+                this->video->setQuality(label);
+                this->video->resume();
+            });
+        }
+        dialog->addButton("hints/cancel"_i18n, []() {});
+        dialog->open();
+    }
+};
+
+static void playLiveUrl(const std::string& url, const std::string& name, const std::string& quality,
+                        const QualityList& qualities) {
     auto* container = new brls::Box();
     container->setWidthPercentage(100);
     container->setHeightPercentage(100);
@@ -75,24 +112,25 @@ static void playLiveUrl(const std::string& url, const std::string& name, const s
     video->setLiveMode();
     container->addView(video);
 
-    auto* close = new ButtonClose();
-    close->setPositionType(brls::PositionType::ABSOLUTE);
-    close->setPositionTop(18);
-    close->setPositionRight(18);
-    close->registerClickAction([video](...) {
-        video->stop();
-        brls::Application::popActivity();
-        return true;
-    });
-    container->addView(close);
-
-    auto* activity = new brls::Activity(container);
+    auto* activity = new LivePlayerActivity(container, video, qualities);
     activity->registerAction("hints/cancel"_i18n, brls::BUTTON_B, [video](...) {
         video->stop();
         brls::Application::popActivity();
         return true;
     });
     video->registerCommonActions(activity);
+
+    // In fullscreen the top-right button is "exit fullscreen"; use it to leave
+    // the live room. In windowed mode it still enters fullscreen.
+    video->getFullscreenIcon()->getParent()->registerClickAction([video](...) {
+        if (video->isFullscreen()) {
+            video->stop();
+            brls::Application::popActivity();
+        } else {
+            video->setFullScreen(true);
+        }
+        return true;
+    });
 
     // VideoView's own B action only calls dismiss(); use an explicit pop so the
     // player always leaves the activity, including in fullscreen.
@@ -116,19 +154,31 @@ static void playLiveUrl(const std::string& url, const std::string& name, const s
     video->showOSD(true);
 }
 
-static void playWithQualities(const QualityList& qualities, const std::string& name) {
-    if (qualities.empty()) return;
-    if (qualities.size() == 1) {
-        playLiveUrl(qualities.front().first, name, qualities.front().second);
-        return;
-    }
+static std::string defaultLiveQualityLabel() {
+    std::string key = ProgramConfig::instance().getStringOption(SettingItem::LIVE_QUALITY);
+    if (key == "original") return "原画";
+    if (key == "high") return "高清";
+    if (key == "low") return "流畅";
+    return "标清";
+}
 
-    auto* dialog = new brls::Dialog("wiliwili/follow_live/quality"_i18n);
-    for (const auto& [url, label] : qualities) {
-        dialog->addButton(label, [url, name, label]() { playLiveUrl(url, name, label); });
+static void playWithDefaultQuality(const QualityList& qualities, const std::string& name) {
+    if (qualities.empty()) return;
+
+    std::string label = defaultLiveQualityLabel();
+    for (const auto& [url, quality] : qualities) {
+        if (quality == label) {
+            playLiveUrl(url, name, quality, qualities);
+            return;
+        }
     }
-    dialog->addButton("hints/cancel"_i18n, []() {});
-    dialog->open();
+    for (const auto& [url, quality] : qualities) {
+        if (quality == "标清") {
+            playLiveUrl(url, name, quality, qualities);
+            return;
+        }
+    }
+    playLiveUrl(qualities.front().first, name, qualities.front().second, qualities);
 }
 
 static cpr::Response get(const std::string& url, const cpr::Cookies& cookies = cpr::Cookies{false},
@@ -365,9 +415,9 @@ static void openRoom(const Room& room, const std::shared_ptr<std::atomic<bool>>&
                 }
             }
             if (room.url.find("douyin") != std::string::npos && qualities.size() > 1) {
-                playWithQualities(qualities, room.name);
+                playWithDefaultQuality(qualities, room.name);
             } else {
-                playLiveUrl(stream, room.name);
+                playLiveUrl(stream, room.name, "LIVE", {});
             }
         });
     });

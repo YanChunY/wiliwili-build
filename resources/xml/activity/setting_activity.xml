@@ -55,6 +55,9 @@
                             <SelectorCell
                                     id="setting/video/inmemory"/>
 
+                            <SelectorCell
+                                    id="setting/live/quality"/>
+
                         </brls:Box>
                         <brls:Header
                                 width="auto"

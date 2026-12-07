@@ -742,6 +742,18 @@ void SettingActivity::onContentAvailable() {
                                MPVCore::instance().restart();
                            });
 
+    /// Default quality for followed live rooms
+    static int liveQualityIndex = conf.getStringOptionIndex(SettingItem::LIVE_QUALITY);
+    selectorLiveQuality->init("wiliwili/follow_live/default_quality"_i18n,
+                              {"wiliwili/follow_live/quality_original"_i18n, "wiliwili/follow_live/quality_high"_i18n,
+                               "wiliwili/follow_live/quality_standard"_i18n, "wiliwili/follow_live/quality_low"_i18n},
+                              liveQualityIndex, [](int data) {
+                                  auto option = ProgramConfig::instance().getOptionData(SettingItem::LIVE_QUALITY);
+                                  ProgramConfig::instance().setSettingItem(SettingItem::LIVE_QUALITY,
+                                                                           option.optionList[data]);
+                                  return true;
+                              });
+
     /// TLS verify
     btnTls->init("wiliwili/setting/app/network/tls"_i18n, conf.getBoolOption(SettingItem::TLS_VERIFY), [](bool data) {
         auto& conf = ProgramConfig::instance();

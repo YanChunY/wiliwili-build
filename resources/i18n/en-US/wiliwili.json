@@ -257,7 +257,12 @@
     "checking": "Checking...",
     "live_on": "Live",
     "live_off": "Offline",
-    "quality": "Select quality"
+    "quality": "Select quality",
+    "default_quality": "Default live quality",
+    "quality_original": "Original",
+    "quality_high": "High",
+    "quality_standard": "Standard",
+    "quality_low": "Low"
   },
   "dynamic": {
     "detail": "Activity detail",

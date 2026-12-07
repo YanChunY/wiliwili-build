@@ -257,7 +257,12 @@
     "checking": "檢測中...",
     "live_on": "直播中",
     "live_off": "未開播",
-    "quality": "選擇畫質"
+    "quality": "選擇畫質",
+    "default_quality": "預設直播畫質",
+    "quality_original": "原畫",
+    "quality_high": "高清",
+    "quality_standard": "標清",
+    "quality_low": "流暢"
   },
   "dynamic": {
     "detail": "動態詳情",

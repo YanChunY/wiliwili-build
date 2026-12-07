@@ -257,7 +257,12 @@
     "checking": "確認中...",
     "live_on": "ライブ中",
     "live_off": "オフライン",
-    "quality": "画質選び"
+    "quality": "画質選び",
+    "default_quality": "既定ぬライブ画質",
+    "quality_original": "原画",
+    "quality_high": "高画質",
+    "quality_standard": "標準",
+    "quality_low": "低画質"
   },
   "dynamic": {
     "detail": "アクティビティの詳細",
