@@ -86,17 +86,30 @@ static void playLiveUrl(const std::string& url, const std::string& name) {
     video->showOSD(true);
 }
 
-static cpr::Response get(const std::string& url, const cpr::Cookies& cookies = cpr::Cookies{false}) {
+static cpr::Response get(const std::string& url, const cpr::Cookies& cookies = cpr::Cookies{false},
+                         const std::string& cookieHeader = "") {
     cpr::Session session;
     session.SetUrl(cpr::Url{url});
-    session.SetHeader(cpr::Header{
+    cpr::Header headers{
         {"User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"},
         {"Referer", "https://live.douyin.com/"},
-    });
+    };
+    if (!cookieHeader.empty()) headers["Cookie"] = cookieHeader;
+    session.SetHeader(headers);
     session.SetRedirect(cpr::Redirect{true});
     session.SetTimeout(cpr::Timeout{15000});
     if (cookies.begin() != cookies.end()) session.SetCookies(cookies);
     return session.Get();
+}
+
+static std::string cookieHeader(const cpr::Response& response) {
+    // cpr may drop HttpOnly cookies from response.cookies; parse Set-Cookie directly.
+    std::string header;
+    std::regex re(R"((?:^|\r?\n)[Ss]et-[Cc]ookie:\s*([^=;\r\n]+)=([^;\r\n]*))");
+    for (std::sregex_iterator it(response.raw_header.begin(), response.raw_header.end(), re), end; it != end; ++it) {
+        header += (*it)[1].str() + "=" + (*it)[2].str() + "; ";
+    }
+    return header;
 }
 
 static std::string resolveDouyin(const std::string& rawUrl, std::string& error) {
@@ -118,15 +131,7 @@ static std::string resolveDouyin(const std::string& rawUrl, std::string& error) 
     }
     std::string webRid = match[1];
 
-    cpr::Session session;
-    session.SetUrl(cpr::Url{"https://live.douyin.com/" + webRid});
-    session.SetHeader(cpr::Header{
-        {"User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"},
-        {"Referer", "https://live.douyin.com/"},
-    });
-    session.SetRedirect(cpr::Redirect{true});
-    session.SetTimeout(cpr::Timeout{15000});
-    cpr::Response page = session.Get();
+    cpr::Response page = get("https://live.douyin.com/" + webRid);
     if (page.status_code != 200) {
         error = "抖音直播间页面加载失败";
         return "";
@@ -138,9 +143,7 @@ static std::string resolveDouyin(const std::string& rawUrl, std::string& error) 
         "&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32"
         "&browser_name=Mozilla&browser_version=5.0&web_rid=" +
         webRid;
-    session.SetUrl(cpr::Url{api});
-    session.SetCookies(page.cookies);
-    cpr::Response response = session.Get();
+    cpr::Response response = get(api, page.cookies, cookieHeader(page));
     if (response.status_code != 200) {
         error = "抖音直播接口请求失败";
         return "";
@@ -374,25 +377,41 @@ void FollowLiveActivity::reload() {
     }
 
     auto aliveCopy = this->alive;
-    cpr::async([this, pending = std::move(pending), currentGeneration, aliveCopy]() {
-        for (const auto& [room, cell] : pending) {
-            if (!aliveCopy->load()) return;
+    size_t workers = std::min<size_t>(4, pending.size());
+    for (size_t worker = 0; worker < workers; ++worker) {
+        cpr::async([this, pending, currentGeneration, aliveCopy, worker, workers]() {
+            for (size_t i = worker; i < pending.size(); i += workers) {
+                if (!aliveCopy->load()) return;
+                const auto& [room, cell] = pending[i];
 
-            std::string stream;
-            std::string error;
-            bool live = false;
-            try {
-                live = resolveRoom(room, stream, error);
-            } catch (const std::exception& e) {
-                error = e.what();
+                std::string stream;
+                std::string error;
+                bool live = false;
+                try {
+                    live = resolveRoom(room, stream, error);
+                } catch (const std::exception& e) {
+                    error = e.what();
+                }
+
+                brls::sync([this, cell, currentGeneration, live, aliveCopy, platform = room.platform]() {
+                    if (!aliveCopy->load() || currentGeneration != this->generation) return;
+                    cell->setDetailText(
+                        platform + " · " +
+                        (live ? "wiliwili/follow_live/live_on"_i18n : "wiliwili/follow_live/live_off"_i18n));
+                    if (!live) return;
+
+                    // Move live rooms below the refresh row, preserving their relative order.
+                    auto& children = list->getChildren();
+                    if (children.size() <= 1 || children[1] == cell) return;
+                    for (size_t i = 1; i < children.size(); ++i) {
+                        if (children[i] == cell) {
+                            list->removeView(cell, false);
+                            list->addView(cell, 1);
+                            break;
+                        }
+                    }
+                });
             }
-
-            brls::sync([this, cell, currentGeneration, live, aliveCopy, platform = room.platform]() {
-                if (!aliveCopy->load() || currentGeneration != this->generation) return;
-                cell->setDetailText(
-                    platform + " · " +
-                    (live ? "wiliwili/follow_live/live_on"_i18n : "wiliwili/follow_live/live_off"_i18n));
-            });
-        }
-    });
+        });
+    }
 }
