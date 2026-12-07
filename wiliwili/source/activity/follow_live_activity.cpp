@@ -142,7 +142,7 @@ static cpr::Response get(const std::string& url, const cpr::Cookies& cookies = c
     if (!cookieHeader.empty()) headers["Cookie"] = cookieHeader;
     session.SetHeader(headers);
     session.SetRedirect(cpr::Redirect{true});
-    session.SetTimeout(cpr::Timeout{15000});
+    session.SetTimeout(cpr::Timeout{8000});
     if (cookies.begin() != cookies.end()) session.SetCookies(cookies);
     return session.Get();
 }
@@ -161,8 +161,11 @@ static std::string douyinTtwid() {
     static std::mutex mutex;
     static std::string ttwid;
 
+    static bool attempted = false;
+
     std::lock_guard<std::mutex> lock(mutex);
-    if (!ttwid.empty()) return ttwid;
+    if (attempted) return ttwid;
+    attempted = true;
 
     cpr::Session session;
     session.SetUrl(cpr::Url{"https://ttwid.bytedance.com/ttwid/union/register/"});
@@ -173,7 +176,7 @@ static std::string douyinTtwid() {
     });
     session.SetBody(cpr::Body{
         R"({"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true})"});
-    session.SetTimeout(cpr::Timeout{15000});
+    session.SetTimeout(cpr::Timeout{8000});
     cpr::Response response = session.Post();
 
     std::string cookies = cookieHeader(response);
@@ -476,7 +479,7 @@ void FollowLiveActivity::reload() {
 
     auto aliveCopy = this->alive;
     // Leave one cpr pool worker free so a room click can resolve immediately.
-    size_t workers = std::min<size_t>(3, pending.size());
+    size_t workers = std::min<size_t>(7, pending.size());
     for (size_t worker = 0; worker < workers; ++worker) {
         cpr::async([this, pending, currentGeneration, aliveCopy, worker, workers]() {
             for (size_t i = worker; i < pending.size(); i += workers) {
