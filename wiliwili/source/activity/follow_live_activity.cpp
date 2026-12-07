@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cctype>
 #include <fstream>
+#include <mutex>
 #include <regex>
 #include <utility>
 #include <vector>
@@ -156,6 +157,31 @@ static std::string cookieHeader(const cpr::Response& response) {
     return header;
 }
 
+static std::string douyinTtwid() {
+    static std::mutex mutex;
+    static std::string ttwid;
+
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!ttwid.empty()) return ttwid;
+
+    cpr::Session session;
+    session.SetUrl(cpr::Url{"https://ttwid.bytedance.com/ttwid/union/register/"});
+    session.SetHeader(cpr::Header{
+        {"User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"},
+        {"Content-Type", "application/json"},
+        {"Referer", "https://live.douyin.com/"},
+    });
+    session.SetBody(cpr::Body{
+        R"({"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true})"});
+    session.SetTimeout(cpr::Timeout{15000});
+    cpr::Response response = session.Post();
+
+    std::regex re(R"(ttwid=([^;]+))");
+    std::smatch match;
+    if (std::regex_search(cookieHeader(response), match, re)) ttwid = match[1];
+    return ttwid;
+}
+
 static std::string resolveDouyin(const std::string& rawUrl, std::string& error, QualityList* qualities = nullptr) {
     std::string url = rawUrl;
     if (url.find("v.douyin.com") != std::string::npos) {
@@ -175,9 +201,9 @@ static std::string resolveDouyin(const std::string& rawUrl, std::string& error, 
     }
     std::string webRid = match[1];
 
-    cpr::Response page = get("https://live.douyin.com/" + webRid);
-    if (page.status_code != 200) {
-        error = "抖音直播间页面加载失败";
+    std::string ttwid = douyinTtwid();
+    if (ttwid.empty()) {
+        error = "抖音 ttwid 获取失败";
         return "";
     }
 
@@ -187,7 +213,7 @@ static std::string resolveDouyin(const std::string& rawUrl, std::string& error, 
         "&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32"
         "&browser_name=Mozilla&browser_version=5.0&web_rid=" +
         webRid;
-    cpr::Response response = get(api, page.cookies, cookieHeader(page));
+    cpr::Response response = get(api, cpr::Cookies{false}, "ttwid=" + ttwid);
     if (response.status_code != 200) {
         error = "抖音直播接口请求失败";
         return "";
