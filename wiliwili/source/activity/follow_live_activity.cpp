@@ -28,6 +28,7 @@
 #include "utils/activity_helper.hpp"
 #include "utils/config_helper.hpp"
 #include "utils/event_helper.hpp"
+#include "view/button_close.hpp"
 #include "view/video_view.hpp"
 
 using namespace brls::literals;
@@ -68,19 +69,21 @@ public:
         : brls::Activity(content), video(video), qualities(std::move(qualities)) {}
 
     ~LivePlayerActivity() override {
-        if (eventId) APP_E->unsubscribe(eventId);
+        if (subscribed) APP_E->unsubscribe(eventId);
     }
 
     void onContentAvailable() override {
-        eventId = APP_E->subscribe([this](const std::string& event, void*) {
+        eventId    = APP_E->subscribe([this](const std::string& event, void*) {
             if (event == VideoView::QUALITY_CHANGE) this->showQuality();
         });
+        subscribed = true;
     }
 
 private:
     VideoView* video;
     QualityList qualities;
     CustomEvent::Subscription eventId;
+    bool subscribed = false;
 
     void showQuality() {
         if (qualities.empty()) return;
@@ -155,7 +158,9 @@ static void playLiveUrl(const std::string& url, const std::string& name, const s
 }
 
 static std::string defaultLiveQualityLabel() {
-    std::string key = ProgramConfig::instance().getStringOption(SettingItem::LIVE_QUALITY);
+    auto& config    = ProgramConfig::instance();
+    auto option     = config.getOptionData(SettingItem::LIVE_QUALITY);
+    std::string key = option.optionList[config.getStringOptionIndex(SettingItem::LIVE_QUALITY)];
     if (key == "original") return "原画";
     if (key == "high") return "高清";
     if (key == "low") return "流畅";
