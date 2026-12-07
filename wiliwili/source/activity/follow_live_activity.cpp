@@ -74,6 +74,17 @@ static void playLiveUrl(const std::string& url, const std::string& name, const s
     video->setLiveMode();
     container->addView(video);
 
+    auto* close = new ButtonClose();
+    close->setPositionType(brls::PositionType::ABSOLUTE);
+    close->setPositionTop(18);
+    close->setPositionRight(18);
+    close->registerClickAction([video](...) {
+        video->stop();
+        brls::Application::popActivity();
+        return true;
+    });
+    container->addView(close);
+
     auto* activity = new brls::Activity(container);
     activity->registerAction("hints/cancel"_i18n, brls::BUTTON_B, [video](...) {
         video->stop();
@@ -81,6 +92,21 @@ static void playLiveUrl(const std::string& url, const std::string& name, const s
         return true;
     });
     video->registerCommonActions(activity);
+
+    // VideoView's own B action only calls dismiss(); use an explicit pop so the
+    // player always leaves the activity, including in fullscreen.
+    video->registerAction(
+        "hints/cancel"_i18n, brls::BUTTON_B,
+        [video](...) {
+            if (video->isFullscreen()) {
+                video->setFullScreen(false);
+                return true;
+            }
+            video->stop();
+            brls::Application::popActivity();
+            return true;
+        },
+        true);
 
     brls::Application::pushActivity(activity);
     brls::Application::giveFocus(video);
