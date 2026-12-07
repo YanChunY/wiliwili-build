@@ -5,14 +5,18 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
 #include <fstream>
 #include <mutex>
 #include <regex>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <cpr/async.h>
 #include <cpr/cpr.h>
+#include <cpr/util.h>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include <borealis/core/application.hpp>
@@ -29,6 +33,7 @@
 #include "utils/config_helper.hpp"
 #include "utils/event_helper.hpp"
 #include "view/button_close.hpp"
+#include "view/live_core.hpp"
 #include "view/video_view.hpp"
 
 using namespace brls::literals;
@@ -42,6 +47,63 @@ struct Room {
 };
 
 using QualityList = std::vector<std::pair<std::string, std::string>>;
+
+struct PbField {
+    uint32_t number = 0;
+    uint32_t wire   = 0;
+    uint64_t value  = 0;
+    std::string bytes;
+};
+
+static bool readVarint(const uint8_t*& p, const uint8_t* end, uint64_t& value) {
+    value     = 0;
+    int shift = 0;
+    while (p < end && shift < 64) {
+        uint8_t byte = *p++;
+        value |= (uint64_t)(byte & 0x7F) << shift;
+        if (!(byte & 0x80)) return true;
+        shift += 7;
+    }
+    return false;
+}
+
+static std::vector<PbField> parseProtobuf(const std::string& data) {
+    std::vector<PbField> fields;
+    const uint8_t* p   = (const uint8_t*)data.data();
+    const uint8_t* end = p + data.size();
+    while (p < end) {
+        uint64_t key;
+        if (!readVarint(p, end, key)) break;
+        PbField field;
+        field.number = (uint32_t)(key >> 3);
+        field.wire   = (uint32_t)(key & 7);
+        if (field.wire == 0) {
+            if (!readVarint(p, end, field.value)) break;
+        } else if (field.wire == 2) {
+            uint64_t length;
+            if (!readVarint(p, end, length) || length > (uint64_t)(end - p)) break;
+            field.bytes.assign((const char*)p, (size_t)length);
+            p += length;
+        } else if (field.wire == 1) {
+            if (end - p < 8) break;
+            p += 8;
+        } else if (field.wire == 5) {
+            if (end - p < 4) break;
+            p += 4;
+        } else {
+            break;
+        }
+        fields.push_back(std::move(field));
+    }
+    return fields;
+}
+
+static std::string pbString(const std::vector<PbField>& fields, uint32_t number) {
+    for (const auto& field : fields) {
+        if (field.number == number && field.wire == 2) return field.bytes;
+    }
+    return "";
+}
 
 static std::string trim(std::string value) {
     while (!value.empty() && std::isspace((unsigned char)value.front())) value.erase(value.begin());
@@ -63,12 +125,20 @@ static std::string jsonString(const std::string& text, const std::string& key) {
     return "";
 }
 
+static cpr::Response get(const std::string& url, const cpr::Cookies& cookies, const std::string& cookieHeader);
+static std::string douyinTtwid();
+
 class LivePlayerActivity : public brls::Activity {
 public:
-    LivePlayerActivity(brls::Box* content, VideoView* video, QualityList qualities)
-        : brls::Activity(content), video(video), qualities(std::move(qualities)) {}
+    LivePlayerActivity(brls::Box* content, VideoView* video, QualityList qualities, std::string roomId)
+        : brls::Activity(content),
+          video(video),
+          qualities(std::move(qualities)),
+          roomId(std::move(roomId)),
+          danmakuStop(std::make_shared<std::atomic<bool>>(false)) {}
 
     ~LivePlayerActivity() override {
+        danmakuStop->store(true);
         if (subscribed) APP_E->unsubscribe(eventId);
     }
 
@@ -77,13 +147,102 @@ public:
             if (event == VideoView::QUALITY_CHANGE) this->showQuality();
         });
         subscribed = true;
+        this->startDouyinDanmaku();
     }
 
 private:
     VideoView* video;
     QualityList qualities;
+    std::string roomId;
     CustomEvent::Subscription eventId;
     bool subscribed = false;
+    std::shared_ptr<std::atomic<bool>> danmakuStop;
+
+    void startDouyinDanmaku() {
+        LiveDanmakuCore::instance().reset();
+        if (roomId.empty()) return;
+
+        std::string ttwid = douyinTtwid();
+        if (ttwid.empty()) return;
+
+        auto stop = danmakuStop;
+        cpr::async([roomId = roomId, ttwid, stop]() {
+            int64_t now        = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count();
+            std::string cursor = "d-1_u-1_fh-0_t-" + std::to_string(now) + "_r-1";
+            std::string internal =
+                "internal_src:dim|wss_push_room_id:" + roomId + "|wss_push_did:0|first_req_ms:" + std::to_string(now) +
+                "|fetch_time:" + std::to_string(now) + "|seq:1|wss_info:0-" + std::to_string(now) + "-0-0|";
+
+            while (!stop->load()) {
+                std::string url = "https://live.douyin.com/webcast/im/fetch/?" +
+                                  std::string(
+                                      "app_name=douyin_web&version_code=180800"
+                                      "&webcast_sdk_version=1.0.14-beta.0"
+                                      "&update_version_code=1.0.14-beta.0&compress=gzip"
+                                      "&device_platform=web&cookie_enabled=true"
+                                      "&screen_width=1536&screen_height=864"
+                                      "&browser_language=zh-CN&browser_platform=Win32"
+                                      "&browser_name=Mozilla&browser_version=5.0"
+                                      "&browser_online=true&tz_name=Asia/Shanghai") +
+                                  "&cursor=" + cpr::util::urlEncode(cursor) +
+                                  "&internal_ext=" + cpr::util::urlEncode(internal) +
+                                  "&host=" + cpr::util::urlEncode("https://live.douyin.com") +
+                                  "&aid=6383&live_id=1&did_rule=3&endpoint=live_pc&support_wrds=1"
+                                  "&user_unique_id=0&im_path=" +
+                                  cpr::util::urlEncode("/webcast/im/fetch/") +
+                                  "&identity=audience&need_persist_msg_count=15&insert_task_id="
+                                  "&live_reason=&room_id=" +
+                                  roomId + "&heartbeatDuration=0&resp_content_type=protobuf&fetch_rule=1";
+
+                cpr::Response response = get(url, cpr::Cookies{false}, "ttwid=" + ttwid);
+                if (stop->load()) return;
+                if (response.status_code != 200) {
+                    std::this_thread::sleep_for(std::chrono::seconds(2));
+                    continue;
+                }
+
+                auto fields = parseProtobuf(response.text);
+                std::vector<LiveDanmakuItem> items;
+                for (const auto& field : fields) {
+                    if (field.number != 1 || field.wire != 2) continue;
+                    auto message       = parseProtobuf(field.bytes);
+                    std::string method = pbString(message, 1);
+                    if (method != "WebcastChatMessage") continue;
+                    std::string payload = pbString(message, 2);
+                    if (payload.empty()) continue;
+
+                    auto chat           = parseProtobuf(payload);
+                    std::string content = pbString(chat, 3);
+                    if (content.empty()) continue;
+                    auto user            = parseProtobuf(pbString(chat, 2));
+                    std::string nickname = pbString(user, 3);
+
+                    auto danmaku             = std::make_shared<message::Danmaku>();
+                    danmaku->user_name       = nickname;
+                    danmaku->user_name_color = "#FFFFFF";
+                    danmaku->dan             = content;
+                    danmaku->dan_color       = 16777215;
+                    items.emplace_back(danmaku);
+                }
+
+                if (!items.empty()) {
+                    brls::sync([items = std::move(items), stop]() {
+                        if (stop->load()) return;
+                        LiveDanmakuCore::instance().add(items);
+                    });
+                }
+
+                for (const auto& field : fields) {
+                    if (field.number == 2 && field.wire == 2) cursor = field.bytes;
+                    if (field.number == 5 && field.wire == 2) internal = field.bytes;
+                }
+
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+            }
+        });
+    }
 
     void showQuality() {
         if (qualities.empty()) return;
@@ -102,7 +261,7 @@ private:
 };
 
 static void playLiveUrl(const std::string& url, const std::string& name, const std::string& quality,
-                        const QualityList& qualities) {
+                        const QualityList& qualities, const std::string& roomId) {
     auto* container = new brls::Box();
     container->setWidthPercentage(100);
     container->setHeightPercentage(100);
@@ -115,7 +274,7 @@ static void playLiveUrl(const std::string& url, const std::string& name, const s
     video->setLiveMode();
     container->addView(video);
 
-    auto* activity = new LivePlayerActivity(container, video, qualities);
+    auto* activity = new LivePlayerActivity(container, video, qualities, roomId);
     activity->registerAction("hints/cancel"_i18n, brls::BUTTON_B, [video](...) {
         video->stop();
         brls::Application::popActivity();
@@ -167,23 +326,23 @@ static std::string defaultLiveQualityLabel() {
     return "标清";
 }
 
-static void playWithDefaultQuality(const QualityList& qualities, const std::string& name) {
+static void playWithDefaultQuality(const QualityList& qualities, const std::string& name, const std::string& roomId) {
     if (qualities.empty()) return;
 
     std::string label = defaultLiveQualityLabel();
     for (const auto& [url, quality] : qualities) {
         if (quality == label) {
-            playLiveUrl(url, name, quality, qualities);
+            playLiveUrl(url, name, quality, qualities, roomId);
             return;
         }
     }
     for (const auto& [url, quality] : qualities) {
         if (quality == "标清") {
-            playLiveUrl(url, name, quality, qualities);
+            playLiveUrl(url, name, quality, qualities, roomId);
             return;
         }
     }
-    playLiveUrl(qualities.front().first, name, qualities.front().second, qualities);
+    playLiveUrl(qualities.front().first, name, qualities.front().second, qualities, roomId);
 }
 
 static cpr::Response get(const std::string& url, const cpr::Cookies& cookies = cpr::Cookies{false},
@@ -222,6 +381,14 @@ static std::string douyinTtwid() {
     if (attempted) return ttwid;
     attempted = true;
 
+    // The room page can be a captcha page, but the live homepage still sets ttwid.
+    cpr::Response home  = get("https://live.douyin.com/");
+    std::string cookies = cookieHeader(home);
+
+    std::regex re(R"(ttwid=([^;]+))");
+    std::smatch match;
+    if (std::regex_search(cookies, match, re)) return ttwid = match[1];
+
     cpr::Session session;
     session.SetUrl(cpr::Url{"https://ttwid.bytedance.com/ttwid/union/register/"});
     session.SetHeader(cpr::Header{
@@ -234,14 +401,13 @@ static std::string douyinTtwid() {
     session.SetTimeout(cpr::Timeout{8000});
     cpr::Response response = session.Post();
 
-    std::string cookies = cookieHeader(response);
-    std::regex re(R"(ttwid=([^;]+))");
-    std::smatch match;
+    cookies = cookieHeader(response);
     if (std::regex_search(cookies, match, re)) ttwid = match[1];
     return ttwid;
 }
 
-static std::string resolveDouyin(const std::string& rawUrl, std::string& error, QualityList* qualities = nullptr) {
+static std::string resolveDouyin(const std::string& rawUrl, std::string& error, QualityList* qualities = nullptr,
+                                 std::string* roomId = nullptr) {
     std::string url = rawUrl;
     if (url.find("v.douyin.com") != std::string::npos) {
         cpr::Response redirect = get(url);
@@ -286,6 +452,8 @@ static std::string resolveDouyin(const std::string& rawUrl, std::string& error, 
             return "";
         }
         const auto& room = json["data"]["data"][0];
+        if (roomId && room.contains("id_str") && room["id_str"].is_string())
+            *roomId = room["id_str"].get<std::string>();
         if (!room.contains("stream_url")) {
             error = "主播未开播";
             return "";
@@ -376,11 +544,12 @@ static bool checkBilibiliLive(const std::string& url, std::string& error) {
     return false;
 }
 
-static bool resolveRoom(const Room& room, std::string& stream, std::string& error, QualityList* qualities = nullptr) {
+static bool resolveRoom(const Room& room, std::string& stream, std::string& error, QualityList* qualities = nullptr,
+                        std::string* roomId = nullptr) {
     if (room.url.find("bilibili.com") != std::string::npos) return checkBilibiliLive(room.url, error);
 
     if (room.url.find("douyin") != std::string::npos) {
-        stream = resolveDouyin(room.url, error, qualities);
+        stream = resolveDouyin(room.url, error, qualities, roomId);
     } else if (room.url.find("huya") != std::string::npos) {
         stream = resolveHuya(room.url, error);
     } else if (room.url.find(".flv") != std::string::npos || room.url.find(".m3u8") != std::string::npos) {
@@ -396,16 +565,17 @@ static void openRoom(const Room& room, const std::shared_ptr<std::atomic<bool>>&
     cpr::async([room, alive]() {
         std::string error;
         std::string stream;
+        std::string roomId;
         QualityList qualities;
         bool live = false;
         try {
-            live = resolveRoom(room, stream, error, &qualities);
+            live = resolveRoom(room, stream, error, &qualities, &roomId);
         } catch (const std::exception& e) {
             error = e.what();
         }
 
         if (!alive->load()) return;
-        brls::sync([room, stream, error, live, alive, qualities]() {
+        brls::sync([room, stream, error, live, alive, qualities, roomId]() {
             if (!alive->load()) return;
             if (!live) {
                 brls::Application::notify(fmt::format("wiliwili/follow_live/live_off"_i18n));
@@ -420,9 +590,9 @@ static void openRoom(const Room& room, const std::shared_ptr<std::atomic<bool>>&
                 }
             }
             if (room.url.find("douyin") != std::string::npos && qualities.size() > 1) {
-                playWithDefaultQuality(qualities, room.name);
+                playWithDefaultQuality(qualities, room.name, roomId);
             } else {
-                playLiveUrl(stream, room.name, "LIVE", {});
+                playLiveUrl(stream, room.name, "LIVE", {}, roomId);
             }
         });
     });
