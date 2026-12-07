@@ -39,6 +39,7 @@ private:
     BRLS_BIND(brls::Label, pathLabel, "follow/live/path");
 
     std::shared_ptr<std::atomic<bool>> alive;
+    std::shared_ptr<std::atomic<bool>> statusCancelled;
     uint64_t generation = 0;
 
     void reload();

@@ -256,7 +256,8 @@
     "count": "{} live rooms",
     "checking": "Checking...",
     "live_on": "Live",
-    "live_off": "Offline"
+    "live_off": "Offline",
+    "quality": "Select quality"
   },
   "dynamic": {
     "detail": "Activity detail",

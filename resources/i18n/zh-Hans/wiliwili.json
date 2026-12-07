@@ -256,7 +256,8 @@
     "count": "{} 个直播间",
     "checking": "检测中...",
     "live_on": "直播中",
-    "live_off": "未开播"
+    "live_off": "未开播",
+    "quality": "选择画质"
   },
   "dynamic": {
     "detail": "动态详情",

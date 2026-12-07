@@ -256,7 +256,8 @@
     "count": "{} live",
     "checking": "Verifica...",
     "live_on": "In diretta",
-    "live_off": "Non in diretta"
+    "live_off": "Non in diretta",
+    "quality": "Seleziona qualità"
   },
   "dynamic": {
     "detail": "Dettaglio attività",

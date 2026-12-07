@@ -256,7 +256,8 @@
     "count": "라이브 {}개",
     "checking": "확인 중...",
     "live_on": "방송 중",
-    "live_off": "오프라인"
+    "live_off": "오프라인",
+    "quality": "화질 선택"
   },
   "dynamic": {
     "detail": "활성 세부정보",

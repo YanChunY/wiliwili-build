@@ -256,7 +256,8 @@
     "count": "{} 件のライブ",
     "checking": "確認中...",
     "live_on": "ライブ中",
-    "live_off": "オフライン"
+    "live_off": "オフライン",
+    "quality": "画質を選択"
   },
   "dynamic": {
     "detail": "アクティビティの詳細",

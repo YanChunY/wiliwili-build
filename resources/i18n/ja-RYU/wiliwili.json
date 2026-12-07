@@ -256,7 +256,8 @@
     "count": "{} 件ぬライブ",
     "checking": "確認中...",
     "live_on": "ライブ中",
-    "live_off": "オフライン"
+    "live_off": "オフライン",
+    "quality": "画質選び"
   },
   "dynamic": {
     "detail": "アクティビティの詳細",

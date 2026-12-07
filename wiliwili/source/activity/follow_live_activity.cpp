@@ -18,6 +18,7 @@
 #include <borealis/core/i18n.hpp>
 #include <borealis/core/thread.hpp>
 #include <borealis/views/cells/cell_detail.hpp>
+#include <borealis/views/dialog.hpp>
 #include <borealis/views/label.hpp>
 #include <borealis/views/scrolling_frame.hpp>
 
@@ -37,6 +38,8 @@ struct Room {
     std::string name;
     std::string platform;
 };
+
+using QualityList = std::vector<std::pair<std::string, std::string>>;
 
 static std::string trim(std::string value) {
     while (!value.empty() && std::isspace((unsigned char)value.front())) value.erase(value.begin());
@@ -58,7 +61,7 @@ static std::string jsonString(const std::string& text, const std::string& key) {
     return "";
 }
 
-static void playLiveUrl(const std::string& url, const std::string& name) {
+static void playLiveUrl(const std::string& url, const std::string& name, const std::string& quality = "LIVE") {
     auto* container = new brls::Box();
     container->setWidthPercentage(100);
     container->setHeightPercentage(100);
@@ -67,7 +70,7 @@ static void playLiveUrl(const std::string& url, const std::string& name) {
     video->setWidthPercentage(100);
     video->setHeightPercentage(100);
     video->setTitle(name);
-    video->setQuality("LIVE");
+    video->setQuality(quality);
     video->setLiveMode();
     container->addView(video);
 
@@ -84,6 +87,21 @@ static void playLiveUrl(const std::string& url, const std::string& name) {
     video->setUrl(url);
     video->resume();
     video->showOSD(true);
+}
+
+static void playWithQualities(const QualityList& qualities, const std::string& name) {
+    if (qualities.empty()) return;
+    if (qualities.size() == 1) {
+        playLiveUrl(qualities.front().first, name, qualities.front().second);
+        return;
+    }
+
+    auto* dialog = new brls::Dialog("wiliwili/follow_live/quality"_i18n);
+    for (const auto& [url, label] : qualities) {
+        dialog->addButton(label, [url, name, label]() { playLiveUrl(url, name, label); });
+    }
+    dialog->addButton("hints/cancel"_i18n, []() {});
+    dialog->open();
 }
 
 static cpr::Response get(const std::string& url, const cpr::Cookies& cookies = cpr::Cookies{false},
@@ -112,7 +130,7 @@ static std::string cookieHeader(const cpr::Response& response) {
     return header;
 }
 
-static std::string resolveDouyin(const std::string& rawUrl, std::string& error) {
+static std::string resolveDouyin(const std::string& rawUrl, std::string& error, QualityList* qualities = nullptr) {
     std::string url = rawUrl;
     if (url.find("v.douyin.com") != std::string::npos) {
         cpr::Response redirect = get(url);
@@ -162,20 +180,37 @@ static std::string resolveDouyin(const std::string& rawUrl, std::string& error) 
             return "";
         }
         const auto& stream = room["stream_url"];
+        QualityList found;
         if (stream.contains("flv_pull_url") && stream["flv_pull_url"].is_object()) {
-            for (const char* key : {"SD1", "SD2", "HD1", "FULL_HD1"}) {
-                if (stream["flv_pull_url"].contains(key) && stream["flv_pull_url"][key].is_string()) {
-                    return stream["flv_pull_url"][key].get<std::string>();
+            const auto& flv                                     = stream["flv_pull_url"];
+            const std::pair<const char*, const char*> choices[] = {
+                {"FULL_HD1", "原画"},
+                {"HD1", "高清"},
+                {"SD1", "标清"},
+                {"SD2", "流畅"},
+            };
+            for (const auto& [key, label] : choices) {
+                if (flv.contains(key) && flv[key].is_string()) {
+                    found.emplace_back(flv[key].get<std::string>(), label);
                 }
             }
-            for (auto it = stream["flv_pull_url"].begin(); it != stream["flv_pull_url"].end(); ++it) {
-                if (it.value().is_string()) return it.value().get<std::string>();
+            if (found.empty()) {
+                for (auto it = flv.begin(); it != flv.end(); ++it) {
+                    if (it.value().is_string()) found.emplace_back(it.value().get<std::string>(), it.key());
+                }
             }
         }
-        if (stream.contains("hls_pull_url") && stream["hls_pull_url"].is_object()) {
+        if (found.empty() && stream.contains("hls_pull_url") && stream["hls_pull_url"].is_object()) {
             for (auto it = stream["hls_pull_url"].begin(); it != stream["hls_pull_url"].end(); ++it) {
-                if (it.value().is_string()) return it.value().get<std::string>();
+                if (it.value().is_string()) found.emplace_back(it.value().get<std::string>(), it.key());
             }
+        }
+        if (qualities) *qualities = found;
+        if (!found.empty()) {
+            for (const auto& [url, label] : found) {
+                if (label == "标清") return url;
+            }
+            return found.front().first;
         }
         error = "抖音直播流地址为空";
     } catch (const std::exception& e) {
@@ -230,11 +265,11 @@ static bool checkBilibiliLive(const std::string& url, std::string& error) {
     return false;
 }
 
-static bool resolveRoom(const Room& room, std::string& stream, std::string& error) {
+static bool resolveRoom(const Room& room, std::string& stream, std::string& error, QualityList* qualities = nullptr) {
     if (room.url.find("bilibili.com") != std::string::npos) return checkBilibiliLive(room.url, error);
 
     if (room.url.find("douyin") != std::string::npos) {
-        stream = resolveDouyin(room.url, error);
+        stream = resolveDouyin(room.url, error, qualities);
     } else if (room.url.find("huya") != std::string::npos) {
         stream = resolveHuya(room.url, error);
     } else if (room.url.find(".flv") != std::string::npos || room.url.find(".m3u8") != std::string::npos) {
@@ -250,15 +285,16 @@ static void openRoom(const Room& room, const std::shared_ptr<std::atomic<bool>>&
     cpr::async([room, alive]() {
         std::string error;
         std::string stream;
+        QualityList qualities;
         bool live = false;
         try {
-            live = resolveRoom(room, stream, error);
+            live = resolveRoom(room, stream, error, &qualities);
         } catch (const std::exception& e) {
             error = e.what();
         }
 
         if (!alive->load()) return;
-        brls::sync([room, stream, error, live, alive]() {
+        brls::sync([room, stream, error, live, alive, qualities]() {
             if (!alive->load()) return;
             if (!live) {
                 brls::Application::notify(fmt::format("wiliwili/follow_live/live_off"_i18n));
@@ -272,14 +308,19 @@ static void openRoom(const Room& room, const std::shared_ptr<std::atomic<bool>>&
                     return;
                 }
             }
-            playLiveUrl(stream, room.name);
+            if (room.url.find("douyin") != std::string::npos && qualities.size() > 1) {
+                playWithQualities(qualities, room.name);
+            } else {
+                playLiveUrl(stream, room.name);
+            }
         });
     });
 }
 
 }  // namespace
 
-FollowLiveActivity::FollowLiveActivity() : alive(std::make_shared<std::atomic<bool>>(true)) {}
+FollowLiveActivity::FollowLiveActivity()
+    : alive(std::make_shared<std::atomic<bool>>(true)), statusCancelled(std::make_shared<std::atomic<bool>>(false)) {}
 
 FollowLiveActivity::~FollowLiveActivity() { alive->store(false); }
 
@@ -305,6 +346,7 @@ void FollowLiveActivity::onContentAvailable() {
 }
 
 void FollowLiveActivity::reload() {
+    statusCancelled->store(false);
     ++generation;
     uint64_t currentGeneration = generation;
 
@@ -368,7 +410,10 @@ void FollowLiveActivity::reload() {
         cell->setDetailText(room.platform + " · " + "wiliwili/follow_live/checking"_i18n);
 
         auto aliveCopy = this->alive;
-        cell->registerClickAction([room, aliveCopy](...) {
+        cell->registerClickAction([this, room, aliveCopy](...) {
+            // Stop background status checks so the click resolver gets the worker threads.
+            this->statusCancelled->store(true);
+            ++this->generation;
             openRoom(room, aliveCopy);
             return true;
         });
@@ -377,11 +422,12 @@ void FollowLiveActivity::reload() {
     }
 
     auto aliveCopy = this->alive;
-    size_t workers = std::min<size_t>(4, pending.size());
+    // Leave one cpr pool worker free so a room click can resolve immediately.
+    size_t workers = std::min<size_t>(3, pending.size());
     for (size_t worker = 0; worker < workers; ++worker) {
         cpr::async([this, pending, currentGeneration, aliveCopy, worker, workers]() {
             for (size_t i = worker; i < pending.size(); i += workers) {
-                if (!aliveCopy->load()) return;
+                if (!aliveCopy->load() || statusCancelled->load()) return;
                 const auto& [room, cell] = pending[i];
 
                 std::string stream;
@@ -393,6 +439,7 @@ void FollowLiveActivity::reload() {
                     error = e.what();
                 }
 
+                if (!aliveCopy->load() || statusCancelled->load()) return;
                 brls::sync([this, cell, currentGeneration, live, aliveCopy, platform = room.platform]() {
                     if (!aliveCopy->load() || currentGeneration != this->generation) return;
                     cell->setDetailText(
